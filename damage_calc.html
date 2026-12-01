@@ -2843,6 +2843,15 @@ const CT_ITEMS=[["なし","なし"],["いのちのたま","いのちのたま"],
   ["たつじんのおび","たつじんのおび"],["とつげきチョッキ","とつげきチョッキ"],["しんかのきせき","しんかのきせき"]]
   .concat(CT_TYPES.map(x=>[x[2],x[1]+"1.2"])).concat(CT_TYPES.map(x=>[x[3],x[1]+"半"]));
 const CT_ITEM_OK=new Set(CT_ITEMS.map(x=>x[0]));
+const CT_NFE=new Set(["ポリゴン2"]);   // しんかのきせきが効く（まだ進化できる）ポケモン。増えたらここに足す
+function ctNfe(sc){ return !ctMega(sc)&&CT_NFE.has(DEX[sc.dex].n); }
+function ctItemList(sc){ return CT_ITEMS.filter(x=>x[0]!=="しんかのきせき"||ctNfe(sc)); }
+const CT_SR="ステルスロック";
+if(!MOVES[CT_SR])MOVES[CT_SR]={t:"いわ",cat:"X",p:0,acc:0,rng:"S",fx:"ct_stealthrock"};
+function ctIsSR(n){ return n===CT_SR; }
+function ctMoveOk(n){ return !!(n&&MOVES[n]&&(MOVES[n].cat!=="X"||ctIsSR(n))); }
+/* ステルスロック：最大HPの1/8×いわの相性（乱数なし） */
+function ctSRDmg(def){ let e=1; def.types.forEach(t=>{ const m=CHART["いわ"][t]; if(m!==undefined)e*=m; }); return {eff:e,dmg:Math.max(1,Math.floor(def.maxhp*e/8))}; }
 function ctItemLabel(n){ const x=CT_ITEMS.find(y=>y[0]===n); return x?x[1]:n; }
 
 /* ---------- データ ---------- */
@@ -2916,6 +2925,7 @@ function ctFixSide(sc){
   const ab=ctAbils(sc);
   if(!ab.includes(sc.ability))sc.ability=ab[0];
   if(!CT_ITEM_OK.has(sc.item))sc.item="なし";   // ダメージに関係ない持ち物は「なし」と同じ
+  if(sc.item==="しんかのきせき"&&!ctNfe(sc))sc.item="なし";
 }
 function ctName(sc){ const mg=ctMega(sc); return mg?mg.n:DEX[sc.dex].n; }
 function ctCopy(sc){ return JSON.parse(JSON.stringify(sc)); }
@@ -2927,7 +2937,9 @@ function ctPair(C){
 function ctLearn(C,sc){
   const d=DEX[sc.dex];
   const names=(C.allMoves||d.allMoves)?Object.keys(MOVES):(d.mv||[]).map(x=>x[0]);
-  return names.filter(n=>MOVES[n]&&MOVES[n].cat!=="X");
+  const out=names.filter(n=>MOVES[n]&&MOVES[n].cat!=="X");
+  if(!out.includes(CT_SR))out.unshift(CT_SR);
+  return out;
 }
 
 /* ---------- 計算の土台 ---------- */
@@ -3008,6 +3020,11 @@ function ctRecKey(R,infer,tag){
 /* 1件の結果について、性格×倍率×H×(BまたはD) で合うかどうかの表 */
 function ctDefTable(R,infer){
   return ctCached(ctRecKey(R,infer,"def"),()=>{
+    if(ctIsSR(R.move)){
+      const T={k:null,sr:true,immune:false,hok:[]};
+      for(let h=0;h<=32;h++){ const def=ctMon(R.foe,2,{ev:{h:h}}); T.hok[h]=ctMatch(R,[ctSRDmg(def).dmg],def.maxhp); }
+      return T;
+    }
     const M=MOVES[R.move], k=ctDefKey(M);
     const att=ctMon(R.my,1);
     const T={k:k,immune:false,t:{}};
@@ -3035,10 +3052,13 @@ function ctInferDef(C,recs,sc){
   const tabs=recs.map(R=>ctDefTable(R,infer));
   const keys=["b","d"].filter(k=>tabs.some(t=>t.k===k));
   let items;
-  if(!infer) items=[{n:mega?"メガストーン（持ち物の推定なし）":"入力した持ち物",b:1,d:1}];
+  const srT=tabs.filter(t=>t.sr), nfe=ctNfe(sc);
+  if(!keys.length) items=[{n:"（持ち物は関係なし）",b:1,d:1}];
+  else if(!infer) items=[{n:mega?"メガストーン（持ち物の推定なし）":"入力した持ち物",b:1,d:1}];
   else{
     items=[{n:"持ち物なし",b:1,d:1}];
-    if(keys.includes("d")&&keys.includes("b")){ items.push({n:"とつげきチョッキ（D×1.5）",b:1,d:1.5}); items.push({n:"しんかのきせき（B・D×1.5）",b:1.5,d:1.5}); }
+    if(!nfe){ if(keys.includes("d"))items.push({n:"とつげきチョッキ（D×1.5）",b:1,d:1.5}); }
+    else if(keys.includes("d")&&keys.includes("b")){ items.push({n:"とつげきチョッキ（D×1.5）",b:1,d:1.5}); items.push({n:"しんかのきせき（B・D×1.5）",b:1.5,d:1.5}); }
     else if(keys.includes("d")) items.push({n:"D×1.5（チョッキ／しんかのきせき）",b:1,d:1.5});
     else items.push({n:"B×1.5（しんかのきせき）",b:1.5,d:1});
   }
@@ -3053,6 +3073,7 @@ function ctInferDef(C,recs,sc){
     const eqLo={}, eqHi={}, eqMax={};
     keys.forEach(k=>{ eqLo[k]=Infinity; eqHi[k]=-Infinity; eqMax[k]=eq(k,nat[k],32,32); });
     for(let h=0;h<=32;h++){
+      if(srT.some(t=>!t.hok[h])){ per[h]=null; continue; }
       const sets={}; let okH=true;
       for(const k of keys){
         let s=null;
@@ -3067,9 +3088,10 @@ function ctInferDef(C,recs,sc){
     }
     cats.push({it:it,nat:nat,per:per,cnt:cnt,eqLo:eqLo,eqHi:eqHi,eqMax:eqMax});
   }
-  return {keys:keys,items:items,nats:nats,cats:cats,immune:tabs.some(t=>t.immune),infer:infer};
+  return {keys:keys,items:items,nats:nats,cats:cats,immune:tabs.some(t=>t.immune),infer:infer&&items.length>1};
 }
 function ctDefCombo(keys,h,sets){
+  if(!keys.length)return `H${h}`;
   const v={h:h}; keys.forEach(k=>v[k]=sets[k][0]);
   if(keys.length===1){ const k=keys[0]; return v[k]===h?`H${CT_L[k]}${h}`:`H${h} ${CT_L[k]}${v[k]}`; }
   if(v.b===h&&v.d===h)return `HBD${h}`;
@@ -3087,6 +3109,7 @@ function ctBulkWord(k,c,two){
 function ctDefSummary(R,c){
   if(!c.cnt)return "×";
   if(c.cnt===1){ const h=c.per.findIndex(x=>x); return ctDefCombo(R.keys,h,c.per[h]); }
+  if(!R.keys.length){ const hs=[]; c.per.forEach((s,h)=>{ if(s)hs.push(h); }); return ctRangeText("H",hs); }
   return R.keys.map(k=>ctBulkWord(k,c,R.keys.length>1)).join(" ");
 }
 function ctRangeText(K,a){
@@ -3102,6 +3125,7 @@ function ctRangeText(K,a){
 function ctDefLines(C,R,c){
   const hs=[]; c.per.forEach((s,h)=>{ if(s)hs.push(h); });
   if(!hs.length)return "";
+  if(!R.keys.length&&c.cnt>3)return "";
   if(c.cnt<=3){
     const l=[];
     c.per.forEach((s,h)=>{ if(!s)return;
@@ -3135,6 +3159,10 @@ function ctDefHtml(C,recs,sc){
     const out=[];
     if(lv.length===1&&lv[0].cnt===1){ const c=lv[0], h=c.per.findIndex(x=>x);
       out.push(`${ctDefCombo(R.keys,h,c.per[h])}${ctNatSuffix(c.nat)}${(withItem&&c.it.b*c.it.d>1)?" ＋"+c.it.n:""} 確定`); }
+    if(!(lv.length===1&&lv[0].cnt===1)){
+      const hs=[...new Set(lv.flatMap(c=>c.per.map((s,h)=>s?h:-1)).filter(h=>h>=0))].sort((a,b)=>a-b);
+      if(hs.length&&hs.length<33)out.push(`${ctRangeText("H",hs)}${hs.length!==hs[hs.length-1]-hs[0]+1?"（とびとび）":""}`);
+    }
     out.push(...ctNatConcl(R.keys,lv));
     if(withItem){
       const its=[...new Set(lv.map(c=>c.it.n))];
@@ -3165,7 +3193,7 @@ function ctDefHtml(C,recs,sc){
   const KK=R.keys.map(k=>CT_L[k]).join("・");
   return `<div class="ctconc">${concl.join("<br>")}</div>
     <div class="tblwrap"><table class="stats">${tbl}</table></div>
-    <div class="note">耐久＝H0にしたとき同じ硬さになる${KK}の振り（32を超えることもあります）${R.keys.length>1?"。物理＝B側、特殊＝D側":""}。「×」は合わない組み合わせ、「とびとび」は範囲の中に合わない値が混ざっている印です。</div>
+    ${R.keys.length?"":`<div class="note">ステルスロックの結果はHの振りだけで決まります（B・Dは分かりません）</div>`}<div class="note" style="${R.keys.length?"":"display:none"}">耐久＝H0にしたとき同じ硬さになる${KK}の振り（32を超えることもあります）${R.keys.length>1?"。物理＝B側、特殊＝D側":""}。「×」は合わない組み合わせ、「とびとび」は範囲の中に合わない値が混ざっている印です。</div>
     <div class="crow"><label><input type="checkbox" ${C.showAll?"checked":""} onchange="ctSet('showAll',this.checked)"> Hの振りを1ずつ全部表示</label></div>
     <div class="ctdetwrap">${details}</div>`;
 }
@@ -3191,9 +3219,10 @@ function ctAtkTable(R,infer){
   });
 }
 function ctAtkHtml(C,recs){
-  const skip=recs.filter(R=>MOVES[R.move].fx==="foulplay");
-  recs=recs.filter(R=>MOVES[R.move].fx!=="foulplay");
-  if(!recs.length)return `<div class="warn">イカサマは受ける側の攻撃で決まるため、相手の火力は推定できません</div>`;
+  const noAtk=R=>MOVES[R.move].fx==="foulplay"||ctIsSR(R.move);
+  const skip=recs.filter(noAtk);
+  recs=recs.filter(R=>!noAtk(R));
+  if(!recs.length)return `<div class="warn">${skip.some(R=>ctIsSR(R.move))?"ステルスロックのダメージは相手の能力に関係しない":"イカサマは受ける側の攻撃で決まる"}ため、相手の火力は推定できません</div>`;
   const mega=recs.some(r=>r.foe.mega), infer=C.inferItem&&!mega;
   const tabs=recs.map(R=>ctAtkTable(R,infer));
   const keys=["a","c","b"].filter(k=>tabs.some(t=>t.k===k));
@@ -3240,7 +3269,7 @@ function ctAtkHtml(C,recs){
   });
   return `<div class="ctconc">${concl.join("<br>")}</div>
     <div class="tblwrap"><table class="stats">${tbl}</table></div>
-    <div class="note">「×」は合わない組み合わせ。振り（0〜32）の範囲を表示しています。持ち物の倍率はすべての結果に同じだけかかるものとして計算します。${skip.length?"イカサマの結果は除いています。":""}</div>`;
+    <div class="note">「×」は合わない組み合わせ。振り（0〜32）の範囲を表示しています。持ち物の倍率はすべての結果に同じだけかかるものとして計算します。${skip.length?"イカサマ・ステルスロックの結果は除いています。":""}</div>`;
 }
 
 /* ---------- 通常のダメージ計算（防御側の全員ぶん） ---------- */
@@ -3248,6 +3277,14 @@ function ctForwardHtml(C,P){
   const M=MOVES[C.move];
   const defs=C.dir==="myatk"?C.foe:C.my;
   const att=P.A;
+  if(ctIsSR(C.move)){
+    let rows="";
+    defs.forEach(sc=>{ const def=ctMon(sc,2), r=ctSRDmg(def), sel=sc===P.D;
+      rows+=`<tr class="${sel?"ctselrow":""}"><td class="nmcell">${esc(ctName(sc))}${sel?`<span class="st mega">選択中</span>`:""}</td>
+        <td>${r.dmg}</td><td>${(r.dmg/def.maxhp*100).toFixed(1)}%</td><td class="note">いわ×${r.eff}</td><td><span class="note">HP ${def.maxhp}</span></td></tr>`; });
+    return `<div class="tblwrap"><table class="stats">${rows}</table></div>
+      <div class="note">ステルスロック：場に出たときに最大HPの1/8×いわの相性（乱数なし。天候・壁・急所は関係なし）。Hの振りだけで決まるので、記録するとHを推定できます</div>`;
+  }
   let rows="";
   defs.forEach(sc=>{
     const def=ctMon(sc,2);
@@ -3391,7 +3428,7 @@ function ctSlotsHtml(C,side){
   let h=`<div class="crow ctslots">`+L.map((sc,i)=>`<span class="ctslot ${i===sel?"on":""}"><button class="${i===sel?"sel":""}" onclick="ctPick('${side}',${i})">${esc(ctName(sc))}</button><button class="ctx" title="外す" onclick="ctRemove('${side}',${i})">×</button></span>`).join("")
     +(L.length?"":`<span class="note">まだいません</span>`)+`</div>`;
   h+=`<div class="crow"><select onchange="ctLoadTeam('${side}',this.value)">${ctTeamOptions()}</select></div>`;
-  if(L.length<6)h+=`<div class="crow"><input type="text" placeholder="名前で絞り込み" style="width:120px" oninput="ctFilterAdd('${side}',this.value)">
+  if(L.length<6)h+=`<div class="crow"><input type="text" placeholder="名前で絞り込み" style="width:120px" oninput="ctFilterAdd('${side}',this.value)" onkeydown="ctAddEnter(event,'${side}',this)">
     <select id="ctadd${side}" onchange="ctAdd('${side}',this.value)">${ctDexOptions("","1体追加…")}</select><span class="note">${L.length}/6</span></div>`;
   return h;
 }
@@ -3416,7 +3453,7 @@ function ctMemberHtml(C,side){
   }
   h+=`<div class="crow"><label><input type="checkbox" checked onchange="ctOpen('${side}',this.checked)"> 開く</label></div>`;
   h+=`<div class="crow">特性 <select onchange="ctSetM('${side}','ability',this.value)">${ctAbils(sc).map(a=>`<option ${a===sc.ability?"selected":""}>${esc(a)}</option>`).join("")}</select>
-     持ち物 <select onchange="ctSetM('${side}','item',this.value)">${CT_ITEMS.map(([n,l])=>`<option value="${esc(n)}" ${n===sc.item?"selected":""}>${esc(l)}</option>`).join("")}</select></div>`;
+     持ち物 <select onchange="ctSetM('${side}','item',this.value)">${ctItemList(sc).map(([n,l])=>`<option value="${esc(n)}" ${n===sc.item?"selected":""}>${esc(l)}</option>`).join("")}</select></div>`;
   const ranks=[-6,-5,-4,-3,-2,-1,0,1,2,3,4,5,6];
   ["h","a","b","c","d"].forEach(k=>{
     h+=`<div class="crow evrow"><label class="ctevlab">${STATN[k]} <b id="ctev${side}${k}">${sc.ev[k]||0}</b></label>
@@ -3440,9 +3477,9 @@ function rCalcTool(app){
   C.selFoe=Math.min(C.selFoe,Math.max(0,C.foe.length-1));
   const P=ctPair(C);
   if(P){
-    const reg=P.A.moves.filter(n=>MOVES[n]&&MOVES[n].cat!=="X");
+    const reg=P.A.moves.filter(ctMoveOk);
     const learn=ctLearn(C,P.A);
-    const okMv=n=>n&&MOVES[n]&&MOVES[n].cat!=="X"&&(reg.includes(n)||learn.includes(n));
+    const okMv=n=>ctMoveOk(n)&&(reg.includes(n)||learn.includes(n));
     if(!okMv(C.move))C.move=okMv(P.A.lastMove)?P.A.lastMove:(reg[0]||learn[0]||"");
     P.A.lastMove=C.move;
     CT_MV=reg.slice(); if(C.move&&!CT_MV.includes(C.move))CT_MV.push(C.move);
@@ -3467,8 +3504,8 @@ function rCalcTool(app){
   if(P){
     html+=`<div class="crow">向き ${b("dir","myatk","自分が攻撃 →")}${b("dir","foeatk","← 相手が攻撃")}
       <span>攻撃: <b>${esc(ctName(P.A))}</b>　防御: <b>${esc(ctName(P.D))}</b></span></div>`;
-    html+=`<div class="crow">技 ${CT_MV.map((n,i)=>`<button class="${n===C.move?"sel":""}" onclick="ctMove(${i})">${esc(n)}<span class="note"> ${MOVES[n].t}${MOVES[n].cat==="P"?"物":"特"}${MOVES[n].p||""}</span></button>`).join("")}</div>
-      <div class="crow">ほかの技 <input type="text" placeholder="技名で絞り込み" style="width:120px" oninput="ctFilterMv(this.value)">
+    html+=`<div class="crow">技 ${CT_MV.map((n,i)=>`<button class="${n===C.move?"sel":""}" onclick="ctMove(${i})">${esc(n)}<span class="note"> ${ctIsSR(n)?"いわ 設置":MOVES[n].t+(MOVES[n].cat==="P"?"物":"特")+(MOVES[n].p||"")}</span></button>`).join("")}</div>
+      <div class="crow">ほかの技 <input type="text" placeholder="技名で絞り込み" style="width:120px" oninput="ctFilterMv(this.value)" onkeydown="ctMvEnter(event,this)">
       <select id="ctmv2" onchange="ctMove2(this.value)">${ctMvOptions("")}</select>
       <label><input type="checkbox" ${C.allMoves?"checked":""} onchange="ctSet('allMoves',this.checked)"> 全技から</label></div>`;
     html+=`<div class="crow">入ったダメージ <input type="number" id="ctobs" step="0.1" min="0" value="${esc(C.obs)}" style="width:80px" oninput="ctObsIn(this.value)">
@@ -3528,6 +3565,12 @@ window.ctLoadTeam=function(side,v){
 };
 window.ctFilterAdd=function(side,q){ const s=$("ctadd"+side); if(s)s.innerHTML=ctDexOptions(q,"1体追加…"); };
 window.ctFilterMv=function(q){ const s=$("ctmv2"); if(s)s.innerHTML=ctMvOptions(q); };
+function ctIsEnter(e){ return e.key==="Enter"||e.keyCode===13; }
+function ctFirstOpt(id){ const s=$(id); if(!s||!s.options)return null; const o=[...s.options].find(o=>o.value!==""); return o?o.value:null; }
+window.ctAddEnter=function(e,side,inp){ if(!ctIsEnter(e))return; e.preventDefault(); ctFilterAdd(side,inp.value);
+  const v=ctFirstOpt("ctadd"+side); if(v!==null)setTimeout(()=>ctAdd(side,v),0); };
+window.ctMvEnter=function(e,inp){ if(!ctIsEnter(e))return; e.preventDefault(); ctFilterMv(inp.value);
+  const v=ctFirstOpt("ctmv2"); if(v!==null)setTimeout(()=>ctMove2(v),0); };
 window.ctMove=function(i){ if(CT_MV[i]){ S.calc.move=CT_MV[i]; ctSave(); render(); } };
 window.ctMove2=function(v){ if(v!==""&&CT_MV2[+v]){ S.calc.move=CT_MV2[+v]; ctSave(); render(); } };
 window.ctObsIn=function(v){ S.calc.obs=v; ctSave(); ctRefresh(); };
