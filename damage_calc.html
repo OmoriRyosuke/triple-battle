@@ -3427,11 +3427,12 @@ window.filterEls=function(inp,contId,searchOnly){
 };
 
 /* ---------- 画面 ---------- */
+function ctHitOrder(x,y){ return y.r-x.r||(x.r===2?kanaNorm(x.n).localeCompare(kanaNorm(y.n),"ja"):0)||x.i-y.i; }
 function ctDexOptions(q,ph){
   const qq=kanaNorm(q||"");
   let o=`<option value="">${ph}</option>`;
   const hits=DEX.map((d,i)=>({i:i,n:d.n,r:ctNameRank(d.n,q)})).filter(x=>x.r>0);
-  if(q)hits.sort((x,y)=>y.r-x.r||x.i-y.i);
+  if(q)hits.sort(ctHitOrder);
   hits.forEach(x=>{ o+=`<option value="${x.i}">${esc(x.n)}</option>`; });
   return o;
 }
@@ -3446,7 +3447,7 @@ function ctSlotsHtml(C,side){
   let h=`<div class="crow ctslots">`+L.map((sc,i)=>`<span class="ctslot ${i===sel?"on":""}"><button class="${i===sel?"sel":""}" onclick="ctPick('${side}',${i})">${esc(ctName(sc))}</button><button class="ctx" title="外す" onclick="ctRemove('${side}',${i})">×</button></span>`).join("")
     +(L.length?"":`<span class="note">まだいません</span>`)+`</div>`;
   h+=`<div class="crow"><select onchange="ctLoadTeam('${side}',this.value)">${ctTeamOptions()}</select></div>`;
-  if(L.length<6)h+=`<div class="crow"><input type="text" placeholder="名前で絞り込み" style="width:120px" oninput="ctFilterAdd('${side}',this.value)" onkeydown="ctAddEnter(event,'${side}',this)">
+  if(L.length<6)h+=`<div class="crow"><input type="text" id="ctq${side}" placeholder="名前を入れてEnter" style="width:120px" enterkeyhint="done" oninput="ctFilterAdd('${side}',this.value)" onkeydown="ctNoEnter(event)" onkeyup="ctAddEnter(event,'${side}')"><button onclick="ctAddFirst('${side}')">追加</button>
     <select id="ctadd${side}" onchange="ctAdd('${side}',this.value)">${ctDexOptions("","1体追加…")}</select><span class="note">${L.length}/6</span></div>`;
   return h;
 }
@@ -3523,7 +3524,7 @@ function rCalcTool(app){
     html+=`<div class="crow">向き ${b("dir","myatk","自分が攻撃 →")}${b("dir","foeatk","← 相手が攻撃")}
       <span>攻撃: <b>${esc(ctName(P.A))}</b>　防御: <b>${esc(ctName(P.D))}</b></span></div>`;
     html+=`<div class="crow">技 ${CT_MV.map((n,i)=>`<button class="${n===C.move?"sel":""}" onclick="ctMove(${i})">${esc(n)}<span class="note"> ${ctIsSR(n)?"いわ 設置":MOVES[n].t+(MOVES[n].cat==="P"?"物":"特")+(MOVES[n].p||"")}</span></button>`).join("")}</div>
-      <div class="crow">ほかの技 <input type="text" placeholder="技名で絞り込み" style="width:120px" oninput="ctFilterMv(this.value)" onkeydown="ctMvEnter(event,this)">
+      <div class="crow">ほかの技 <input type="text" id="ctqmv" placeholder="技名を入れてEnter" style="width:120px" enterkeyhint="done" oninput="ctFilterMv(this.value)" onkeydown="ctNoEnter(event)" onkeyup="ctMvEnter(event)"><button onclick="ctMvFirst()">決定</button>
       <select id="ctmv2" onchange="ctMove2(this.value)">${ctMvOptions("")}</select>
       <label><input type="checkbox" ${C.allMoves?"checked":""} onchange="ctSet('allMoves',this.checked)"> 全技から</label></div>`;
     html+=`<div class="crow">${(C.obsMode==="pct"&&!C.tol)?`減る前のHP表示 <input type="number" min="1" max="100" step="1" value="${ctPre(C)}" style="width:60px" oninput="ctPreIn(this.value)">% から　`:""}入ったダメージ <input type="number" id="ctobs" step="0.1" min="0" value="${esc(C.obs)}" style="width:80px" oninput="ctObsIn(this.value)">
@@ -3545,7 +3546,7 @@ function ctMvOptions(q){
   const qq=kanaNorm(q||"");
   let o=`<option value="">選ぶ…</option>`;
   const hits=CT_MV2.map((n,i)=>({i:i,n:n,r:ctNameRank(n,q)})).filter(x=>x.r>0);
-  if(q)hits.sort((x,y)=>y.r-x.r||x.i-y.i);
+  if(q)hits.sort(ctHitOrder);
   hits.forEach(x=>{ o+=`<option value="${x.i}">${esc(x.n)}</option>`; });
   return o;
 }
@@ -3585,10 +3586,15 @@ window.ctFilterAdd=function(side,q){ const s=$("ctadd"+side); if(s)s.innerHTML=c
 window.ctFilterMv=function(q){ const s=$("ctmv2"); if(s)s.innerHTML=ctMvOptions(q); };
 function ctIsEnter(e){ return e.key==="Enter"||e.keyCode===13; }
 function ctFirstOpt(id){ const s=$(id); if(!s||!s.options)return null; const o=[...s.options].find(o=>o.value!==""); return o?o.value:null; }
-window.ctAddEnter=function(e,side,inp){ if(!ctIsEnter(e))return; e.preventDefault(); ctFilterAdd(side,inp.value);
-  const v=ctFirstOpt("ctadd"+side); if(v!==null)setTimeout(()=>ctAdd(side,v),0); };
-window.ctMvEnter=function(e,inp){ if(!ctIsEnter(e))return; e.preventDefault(); ctFilterMv(inp.value);
-  const v=ctFirstOpt("ctmv2"); if(v!==null)setTimeout(()=>ctMove2(v),0); };
+let CT_LASTPICK=0;
+function ctOnce(){ const t=Date.now(); if(t-CT_LASTPICK<400)return false; CT_LASTPICK=t; return true; }
+window.ctNoEnter=function(e){ if(ctIsEnter(e)&&!e.isComposing)e.preventDefault(); };
+window.ctAddFirst=function(side){ const q=$("ctq"+side); if(!q||!String(q.value).trim())return; ctFilterAdd(side,q.value);
+  const v=ctFirstOpt("ctadd"+side); if(v!==null&&ctOnce())ctAdd(side,v); };
+window.ctMvFirst=function(){ const q=$("ctqmv"); if(!q||!String(q.value).trim())return; ctFilterMv(q.value);
+  const v=ctFirstOpt("ctmv2"); if(v!==null&&ctOnce())ctMove2(v); };
+window.ctAddEnter=function(e,side){ if(ctIsEnter(e))setTimeout(()=>ctAddFirst(side),0); };
+window.ctMvEnter=function(e){ if(ctIsEnter(e))setTimeout(()=>ctMvFirst(),0); };
 window.ctMove=function(i){ if(CT_MV[i]){ S.calc.move=CT_MV[i]; ctSave(); render(); } };
 window.ctMove2=function(v){ if(v!==""&&CT_MV2[+v]){ S.calc.move=CT_MV2[+v]; ctSave(); render(); } };
 window.ctPreIn=function(v){ S.calc.pre=v===""?100:+v; ctSave(); ctRefresh(); };
