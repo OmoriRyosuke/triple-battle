@@ -2879,7 +2879,7 @@ function ctFromCfg(cfg){
 function ctDefault(){
   return {rule:"triple", weather:"", terrain:"", reflect:false, light:false, crit:false, spread:true, helping:false,
     my:[], foe:[], selMy:0, selFoe:0, dir:"myatk", move:"", allMoves:false,
-    obsMode:"pct", obs:"", tol:0.5, inferItem:true, showAll:false, records:[], open:{my:false,foe:false}};
+    obsMode:"pct", obs:"", tol:0, tolV:1, inferItem:true, showAll:false, records:[], open:{my:false,foe:false}};
 }
 function ctPack(sc){ const d=DEX[sc.dex]; return Object.assign({},sc,{n:d.n,cid:d.cid||null}); }
 function ctUnpack(o){
@@ -2901,6 +2901,7 @@ function ctLoad(){
   try{ c=JSON.parse(localStorage.getItem(CT_KEY)||"null"); }catch(e){ c=null; }
   if(!c||typeof c!=="object")return C;
   Object.keys(C).forEach(k=>{ if(k!=="my"&&k!=="foe"&&k!=="records"&&c[k]!==undefined)C[k]=c[k]; });
+  if(c.tolV!==1){ C.tol=0; C.tolV=1; }   // 前の版で保存した設定は「ゲーム表示（切り捨て）」に切り替える
   C.my=(c.my||[]).map(ctUnpack).filter(Boolean).slice(0,6);
   C.foe=(c.foe||[]).map(ctUnpack).filter(Boolean).slice(0,6);
   const uids=C.foe.map(m=>m.uid);
@@ -2976,9 +2977,12 @@ function ctRaw(F,att,def,o){
 /* 16段階の乱数（85〜100%） */
 function ctRolls(raw){ const a=[]; for(let r=0;r<16;r++)a.push(Math.max(1,Math.floor(raw*(85+r)/100+1e-7))); return a; }
 function ctObsVal(v){ v=parseFloat(v); return (v>0&&isFinite(v))?v:null; }
+/* ゲームのHP表示：残りHPの%を切り捨て。ただし残っていて1%未満なら1% */
+function ctShownPct(maxhp,dmg){ const rem=maxhp-dmg; if(rem<=0)return 0; return Math.max(1,Math.floor(rem*100/maxhp)); }
 function ctMatch(R,rolls,maxhp){
   const v=ctObsVal(R.obs); if(v===null)return false;
   if(R.obsMode==="num") return rolls.includes(Math.round(v));
+  if(!R.tol){ const want=Math.round((100-v)*1000)/1000; return rolls.some(d=>ctShownPct(maxhp,d)===want); }
   const lo=v-R.tol, hi=v+R.tol;
   return rolls.some(d=>{ const p=d/maxhp*100; return p>=lo-1e-9&&p<=hi+1e-9; });
 }
@@ -3510,10 +3514,10 @@ function rCalcTool(app){
       <label><input type="checkbox" ${C.allMoves?"checked":""} onchange="ctSet('allMoves',this.checked)"> 全技から</label></div>`;
     html+=`<div class="crow">入ったダメージ <input type="number" id="ctobs" step="0.1" min="0" value="${esc(C.obs)}" style="width:80px" oninput="ctObsIn(this.value)">
       ${b("obsMode","pct","%")}${b("obsMode","num","実数")}
-      ${C.obsMode==="pct"?`誤差 <select onchange="ctSet('tol',+this.value)">${[0.5,1,1.5,2].map(v=>`<option value="${v}" ${C.tol===v?"selected":""}>±${v}%</option>`).join("")}</select>`:""}
+      ${C.obsMode==="pct"?`誤差 <select onchange="ctSet('tol',+this.value)">${[0,0.5,1,1.5,2].map(v=>`<option value="${v}" ${C.tol===v?"selected":""}>${v?"±"+v+"%":"ゲーム表示（切り捨て）"}</option>`).join("")}</select>`:""}
       <button class="sel" onclick="ctRecord()">この結果を記録</button>
       ${chk("inferItem","持ち物も推定する")}</div>
-      <div class="note">${C.dir==="myatk"?"相手のHPの何%を削ったか（例：45）":"自分が受けたダメージ。実数で分かるなら「実数」"}。記録した結果は、同じ相手のぶんがすべて重ねて使われます。</div>`;
+      <div class="note">${C.dir==="myatk"?(C.tol?"相手のHPの何%を削ったか（例：45）":"相手のHP表示が何%減ったか。100%→93%なら 7（表示は切り捨て、1%未満は1%として計算）"):"自分が受けたダメージ。実数で分かるなら「実数」"}。記録した結果は、同じ相手のぶんがすべて重ねて使われます。</div>`;
     const fo=C.foe[C.selFoe];
     const recs=C.records.filter(r=>r.foeUid===fo.uid);
     html+=`<h3>${esc(ctName(fo))}について記録した結果（${recs.length}件）</h3>`;
