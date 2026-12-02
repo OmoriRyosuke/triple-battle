@@ -3113,8 +3113,16 @@ function ctBulkWord(k,c,two){
 function ctDefSummary(R,c){
   if(!c.cnt)return "×";
   if(c.cnt===1){ const h=c.per.findIndex(x=>x); return ctDefCombo(R.keys,h,c.per[h]); }
-  if(!R.keys.length){ const hs=[]; c.per.forEach((s,h)=>{ if(s)hs.push(h); }); return ctRangeText("H",hs); }
+  if(!R.keys.length){ const hs=[]; c.per.forEach((s,h)=>{ if(s)hs.push(h); }); return ctHList(hs); }
   return R.keys.map(k=>ctBulkWord(k,c,R.keys.length>1)).join(" ");
+}
+/* Hの候補を区間ごとに（例：H0・9〜16・25〜32） */
+function ctHList(hs){
+  if(!hs.length)return "なし";
+  if(hs.length===33)return "Hどれでも";
+  const seg=[]; let a=hs[0], b=hs[0];
+  for(let i=1;i<=hs.length;i++){ if(i<hs.length&&hs[i]===b+1){ b=hs[i]; continue; } seg.push(a===b?`${a}`:`${a}〜${b}`); if(i<hs.length){ a=b=hs[i]; } }
+  return "H"+seg.join("・");
 }
 function ctRangeText(K,a){
   const lo=a[0], hi=a[a.length-1];
@@ -3165,7 +3173,7 @@ function ctDefHtml(C,recs,sc){
       out.push(`${ctDefCombo(R.keys,h,c.per[h])}${ctNatSuffix(c.nat)}${(withItem&&c.it.b*c.it.d>1)?" ＋"+c.it.n:""} 確定`); }
     if(!(lv.length===1&&lv[0].cnt===1)){
       const hs=[...new Set(lv.flatMap(c=>c.per.map((s,h)=>s?h:-1)).filter(h=>h>=0))].sort((a,b)=>a-b);
-      if(hs.length&&hs.length<33)out.push(`${ctRangeText("H",hs)}${hs.length!==hs[hs.length-1]-hs[0]+1?"（とびとび）":""}`);
+      if(hs.length&&hs.length<33)out.push(`Hの振り：${ctHList(hs)}`);
     }
     out.push(...ctNatConcl(R.keys,lv));
     if(withItem){
